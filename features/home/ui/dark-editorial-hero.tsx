@@ -27,6 +27,7 @@ export function DarkEditorialHero() {
   const { persona, transitionStage } = useIdentity();
   const heroRef = useRef<HTMLElement | null>(null);
   const heroHeadline = persona === "qa" ? "Clarity before speed. Quality before release." : "Thoughtful software. Built with intent.";
+  const portraitSrc = persona === "qa" ? "/profile.jpg" : "/fullstack-home.webp";
 
   const { scrollYProgress } = useScroll({
     target: heroRef,
@@ -136,8 +137,8 @@ export function DarkEditorialHero() {
       >
         <div className="relative w-[260px] sm:w-[300px] lg:w-[340px]">
           <AsciiLens
-            src="/fotoAbout.jpg"
-            alt="Hambali Fadib"
+            src={portraitSrc}
+            alt={persona === "qa" ? "Hambali Fadib" : "Hambali Fadib working at a laptop"}
             width={340}
             height={425}
             transitionStage={transitionStage}

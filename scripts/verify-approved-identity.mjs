@@ -47,6 +47,79 @@ async function waitForPersonaSettled(page, persona, timeout = 5000) {
   }, persona, { timeout });
 }
 
+async function measureTimeline(page, label, markerSelector) {
+  return page.evaluate(({ expectedLabel, expectedMarkers }) => {
+    const list = Array.from(document.querySelectorAll("ol[aria-label]"))
+      .find((element) => element.getAttribute("aria-label") === expectedLabel);
+    const track = list?.querySelector("[data-connection-track], [data-evidence-track]");
+    const progress = list?.querySelector("[data-connection-progress], [data-evidence-progress]");
+    const markers = Array.from(list?.querySelectorAll(expectedMarkers) ?? [])
+      .map((element) => element.getBoundingClientRect());
+    if (!track || !progress || markers.length < 2) return null;
+
+    const trackRect = track.getBoundingClientRect();
+    const progressRect = progress.getBoundingClientRect();
+    const horizontal = trackRect.width >= trackRect.height;
+    const first = markers[0];
+    const last = markers[markers.length - 1];
+    const trackCenterX = trackRect.left + trackRect.width / 2;
+    const trackCenterY = trackRect.top + trackRect.height / 2;
+    const firstCenterX = first.left + first.width / 2;
+    const firstCenterY = first.top + first.height / 2;
+    const lastCenterX = last.left + last.width / 2;
+    const lastCenterY = last.top + last.height / 2;
+
+    return {
+      orientation: horizontal ? "horizontal" : "vertical",
+      startError: horizontal
+        ? Math.hypot(trackRect.left - firstCenterX, trackCenterY - firstCenterY)
+        : Math.hypot(trackCenterX - firstCenterX, trackRect.top - firstCenterY),
+      endError: horizontal
+        ? Math.hypot(trackRect.right - lastCenterX, trackCenterY - lastCenterY)
+        : Math.hypot(trackCenterX - lastCenterX, trackRect.bottom - lastCenterY),
+      progressFraction: horizontal
+        ? progressRect.width / trackRect.width
+        : progressRect.height / trackRect.height,
+    };
+  }, { expectedLabel: label, expectedMarkers: markerSelector });
+}
+
+function assertTimeline(label, metrics, orientation, progressFraction, tolerance = 0.08) {
+  if (!metrics) {
+    failures.push(`${label}: continuous progress track is missing`);
+    return;
+  }
+  if (metrics.orientation !== orientation) failures.push(`${label}: expected ${orientation} layout, got ${JSON.stringify(metrics)}`);
+  if (metrics.startError > 2 || metrics.endError > 2) failures.push(`${label}: track is not connected to both endpoint markers: ${JSON.stringify(metrics)}`);
+  if (progressFraction !== null && Math.abs(metrics.progressFraction - progressFraction) > tolerance) {
+    failures.push(`${label}: expected progress ${progressFraction}, got ${JSON.stringify(metrics)}`);
+  }
+}
+
+async function measureEvidenceAlertAlignment(page) {
+  return page.locator('#qa-motion [role="status"]').evaluate((status) => {
+    const icon = status.querySelector("svg");
+    const text = Array.from(status.querySelectorAll("span"))
+      .flatMap((span) => Array.from(span.childNodes))
+      .find((node) => node.nodeType === Node.TEXT_NODE && Boolean(node.textContent?.trim()));
+    if (!icon || !text || !text.textContent) return null;
+
+    const range = document.createRange();
+    const textStart = text.textContent.search(/\S/);
+    range.setStart(text, textStart);
+    range.setEnd(text, text.textContent.length);
+    const lines = Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0);
+    const iconRect = icon.getBoundingClientRect();
+    const firstLine = lines[0];
+    if (!firstLine) return null;
+
+    return {
+      lineCount: lines.length,
+      centerOffset: Math.abs((iconRect.top + iconRect.height / 2) - (firstLine.top + firstLine.height / 2)),
+    };
+  });
+}
+
 async function waitForActiveNavigation(page, href, context) {
   try {
     await page.waitForFunction((expected) => (
@@ -154,6 +227,7 @@ try {
           foreground: surface ? getComputedStyle(surface).color : "missing",
           heroOpacity: heading ? getComputedStyle(heading).opacity : "missing",
           imageLoaded: image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0,
+          heroImageSrc: image instanceof HTMLImageElement ? image.getAttribute("src") : null,
           fontLoaded: document.fonts.check('700 16px Space Grotesk'),
           saveColors: (() => {
             const save = surface.querySelector('button[type="submit"]');
@@ -168,6 +242,8 @@ try {
       if (check.persona !== mode.persona || check.appearance !== mode.theme || check.background !== mode.background) {
         failures.push(`first paint mismatch ${mode.persona}/${mode.theme}/${viewport.width}: ${JSON.stringify(check)}`);
       }
+      const expectedHeroImage = mode.persona === "qa" ? "/profile.jpg" : "/fullstack-home.webp";
+      if (check.heroImageSrc !== expectedHeroImage) failures.push(`hero image mismatch ${mode.persona}/${viewport.width}: expected ${expectedHeroImage}, got ${check.heroImageSrc}`);
       if (Number(check.heroOpacity) < 0.99 || !check.imageLoaded || !check.fontLoaded || check.overflow) failures.push(`render integrity ${mode.persona}/${mode.theme}/${viewport.width}: ${JSON.stringify(check)}`);
       if (mode.persona === "qa" && check.saveColors && contrastRatio(check.saveColors.foreground, check.saveColors.background) < 4.5) failures.push(`Save profile text contrast below 4.5:1 in ${mode.theme}: ${JSON.stringify(check.saveColors)}`);
       results.firstPaint.push({ ...mode, viewport, ...check });
@@ -175,6 +251,9 @@ try {
         const journey = page.locator("#qa-motion");
         const layout = await journey.evaluate((section) => {
           const canvas = section.querySelector("[data-qa-canvas]");
+          const chapters = Array.from(section.querySelectorAll('nav[aria-label="QA investigation chapters"] button'));
+          const activeChapterButton = chapters.find((button) => button.getAttribute("aria-current") === "step");
+          const inactiveChapterButton = chapters.find((button) => button !== activeChapterButton);
           const controls = Array.from(section.querySelectorAll("button")).map((button) => ({
             name: button.innerText.trim(),
             height: button.getBoundingClientRect().height,
@@ -187,6 +266,8 @@ try {
             canvasWidth: canvas?.getBoundingClientRect().width ?? 0,
             chapterCount: section.querySelectorAll('nav[aria-label="QA investigation chapters"] button').length,
             activeChapter: section.querySelector('nav[aria-label="QA investigation chapters"] button[aria-current="step"]')?.innerText.trim() ?? null,
+            activeChapterHasSurface: Boolean(activeChapterButton && inactiveChapterButton
+              && getComputedStyle(activeChapterButton).backgroundColor !== getComputedStyle(inactiveChapterButton).backgroundColor),
             hasLegacyProfileField: Boolean(section.querySelector("#qa-profile-name")),
             minimumControlHeight: controls.length ? Math.min(...controls.map((control) => control.height)) : 0,
           };
@@ -194,6 +275,7 @@ try {
         if (layout.sectionScrollWidth > layout.sectionWidth + 1) failures.push(`QA Journey horizontal overflow ${mode.theme}/${viewport.width}: ${JSON.stringify(layout)}`);
         if (layout.surfaceOpacity < 0.99) failures.push(`QA Journey screenshot was captured during a persona transition ${mode.theme}/${viewport.width}: ${JSON.stringify(layout)}`);
         if (layout.chapterCount !== 4 || !layout.activeChapter?.includes("Signal")) failures.push(`QA Journey chapter navigation mismatch ${mode.theme}/${viewport.width}: ${JSON.stringify(layout)}`);
+        if (!layout.activeChapterHasSurface) failures.push(`QA Journey active chapter has no distinct selected surface ${mode.theme}/${viewport.width}: ${JSON.stringify(layout)}`);
         if (layout.hasLegacyProfileField) failures.push(`Legacy profile form is still present ${mode.theme}/${viewport.width}`);
         if (layout.minimumControlHeight < 44) failures.push(`QA Journey control target below 44px ${mode.theme}/${viewport.width}: ${JSON.stringify(layout)}`);
         results.journeyLayouts.push({ theme: mode.theme, ...layout });
@@ -258,18 +340,66 @@ try {
   if (!(await qa.getByText("Maya Putri").count())) failures.push("Signal replay did not show the previous profile value");
   results.interactions.push("Signal read-back observation");
   await journey.getByRole("button", { name: /connection/i }).click();
+  const interfaceNode = qa.getByRole("button", { name: /interface/i });
+  await interfaceNode.click();
+  if ((await interfaceNode.getAttribute("aria-pressed")) !== "true") failures.push("Interface handoff point did not select");
+  await qa.waitForTimeout(550);
+  const connectionPointTwo = await measureTimeline(qa, "Profile update handoff", "button > span:first-child");
+  assertTimeline("Connection point 2 on desktop", connectionPointTwo, "horizontal", 1 / 3, 0.12);
+  await qa.screenshot({ path: path.join(output, "journey-connection-point-2-desktop.png") });
+  results.interactions.push("Connection path draws to selected point 2");
+
   const persistenceNode = qa.getByRole("button", { name: /stored value/i });
+  await qa.emulateMedia({ reducedMotion: "reduce" });
+  await qa.setViewportSize({ width: 390, height: 844 });
   await persistenceNode.click();
   if ((await persistenceNode.getAttribute("aria-pressed")) !== "true") failures.push("Connection node did not select");
+  const connectionMobile = await measureTimeline(qa, "Profile update handoff", "button > span:first-child");
+  assertTimeline("Connection full path on mobile", connectionMobile, "vertical", 1);
+  await qa.screenshot({ path: path.join(output, "journey-connection-complete-mobile.png") });
   results.interactions.push("Connection node selection");
+
+  await qa.emulateMedia({ reducedMotion: "no-preference" });
+  await qa.setViewportSize({ width: 1440, height: 900 });
   await journey.getByRole("button", { name: /evidence/i }).click();
+  await qa.locator('#qa-motion [data-evidence-track]').waitFor({ state: "attached" });
+  const evidenceIdle = await measureTimeline(qa, "Evidence replay steps", "[data-evidence-step] > span[aria-hidden='true']");
+  assertTimeline("Evidence idle path on desktop", evidenceIdle, "horizontal", 0);
+  await qa.emulateMedia({ reducedMotion: "no-preference" });
   await qa.getByRole("button", { name: "Run evidence replay" }).click();
+  await qa.getByRole("button", { name: /checking evidence/i }).waitFor();
+  await qa.waitForTimeout(650);
+  const evidenceInProgress = await measureTimeline(qa, "Evidence replay steps", "[data-evidence-step] > span[aria-hidden='true']");
+  if (!evidenceInProgress || evidenceInProgress.progressFraction <= 0.15 || evidenceInProgress.progressFraction >= 0.95) {
+    failures.push(`Evidence process line did not advance with replay: ${JSON.stringify(evidenceInProgress)}`);
+  }
+  await qa.screenshot({ path: path.join(output, "journey-evidence-in-progress-desktop.png") });
   await qa.getByText(/Evidence confirms a mismatch in this example/).waitFor();
+  await qa.waitForTimeout(550);
+  const evidenceComplete = await measureTimeline(qa, "Evidence replay steps", "[data-evidence-step] > span[aria-hidden='true']");
+  assertTimeline("Evidence completed path on desktop", evidenceComplete, "horizontal", 1);
+  const alertDesktop = await measureEvidenceAlertAlignment(qa);
+  if (!alertDesktop || alertDesktop.centerOffset > 2) failures.push(`Evidence alert icon is not aligned to the first text line on desktop: ${JSON.stringify(alertDesktop)}`);
+
+  await qa.setViewportSize({ width: 320, height: 760 });
+  await qa.waitForTimeout(100);
+  const evidenceMobile = await measureTimeline(qa, "Evidence replay steps", "[data-evidence-step] > span[aria-hidden='true']");
+  assertTimeline("Evidence completed path on mobile", evidenceMobile, "vertical", 1);
+  const alertMobile = await measureEvidenceAlertAlignment(qa);
+  if (!alertMobile || alertMobile.lineCount < 2 || alertMobile.centerOffset > 2) failures.push(`Evidence alert icon is not aligned to the wrapped first text line on mobile: ${JSON.stringify(alertMobile)}`);
+  if (await qa.evaluate(() => document.documentElement.scrollWidth > innerWidth)) failures.push("Evidence content overflows the 320px viewport");
+  results.alertAlignment = { desktop: alertDesktop, mobile: alertMobile };
+  await qa.screenshot({ path: path.join(output, "journey-evidence-complete-mobile.png") });
+  results.interactions.push("Evidence path progress and alert alignment across desktop/mobile");
+
+  await qa.setViewportSize({ width: 1440, height: 900 });
   await qa.getByRole("button", { name: /run it again/i }).click();
   await qa.getByRole("button", { name: /checking evidence/i }).waitFor();
   await qa.emulateMedia({ reducedMotion: "reduce" });
   await qa.getByRole("button", { name: /run it again/i }).waitFor();
   await qa.getByText(/Evidence confirms a mismatch in this example/).waitFor();
+  const evidenceReducedMotion = await measureTimeline(qa, "Evidence replay steps", "[data-evidence-step] > span[aria-hidden='true']");
+  assertTimeline("Evidence reduced-motion path", evidenceReducedMotion, "horizontal", 1);
   await qa.emulateMedia({ reducedMotion: "no-preference" });
   results.interactions.push("In-flight verification completes when reduced motion is enabled");
   results.interactions.push("Evidence replay and reduced-motion completion");
@@ -374,6 +504,7 @@ try {
       await page.screenshot({ path: path.join(output, `transition-qa-${section}-destination-reveal.png`) });
     }
     await waitForPersonaSettled(page, "fullstack");
+    await page.locator("#top img").evaluate((image) => image.decode());
     if (await page.locator("[data-ascii-transition]").count() !== 0) failures.push(`ASCII transition canvas remained after settling from ${section}`);
     if (section === "top") {
       // Only the hero lens is under test; projects may mount their own lenses.
@@ -395,8 +526,14 @@ try {
       y: window.scrollY,
       title: document.querySelector("#top h1")?.textContent,
       headlineTop: document.querySelector("#top h1")?.getBoundingClientRect().top,
+      heroImageSrc: document.querySelector("#top img")?.getAttribute("src") ?? null,
+      heroImageLoaded: document.querySelector("#top img") instanceof HTMLImageElement
+        && document.querySelector("#top img").complete
+        && document.querySelector("#top img").naturalWidth > 0,
     }));
     if (final.persona !== "fullstack" || final.theme !== "dark" || final.y > 4 || !final.title?.includes("Thoughtful software")) failures.push(`bad transition destination from ${section}: ${JSON.stringify(final)}`);
+    if (final.heroImageSrc !== "/fullstack-home.webp") failures.push(`persona transition did not switch to the Full Stack hero image from ${section}: ${JSON.stringify(final)}`);
+    if (!final.heroImageLoaded) failures.push(`Full Stack hero image did not decode after transition from ${section}`);
     if (beforeHeadlineTop !== null && Math.abs(final.headlineTop - beforeHeadlineTop) > 2) failures.push(`headline shifted across persona transition: ${beforeHeadlineTop} -> ${final.headlineTop}`);
     if (section === "top" || section === "projects" || section === "qa-motion") {
       await page.screenshot({ path: path.join(output, `transition-qa-${section}-after.png`) });
@@ -418,6 +555,8 @@ try {
   await reverse.locator('[data-ascii-transition="dissolve"] canvas').waitFor({ state: "visible", timeout: 3000 }).catch(() => failures.push("Full Stack to QA did not dissolve ASCII into the destination"));
   await reverse.screenshot({ path: path.join(output, "transition-fullstack-home-destination-reveal.png") });
   await waitForPersonaSettled(reverse, "qa");
+  await reverse.locator("#top img").evaluate((image) => image.decode());
+  if ((await reverse.locator("#top img").getAttribute("src")) !== "/profile.jpg") failures.push("Full Stack to QA transition did not restore the QA hero image");
   await reverse.screenshot({ path: path.join(output, "transition-fullstack-home-after.png") });
   if (await reverse.locator("#qa-motion").count() !== 1) failures.push("Reverse switch did not restore QA journey");
 

@@ -156,6 +156,14 @@ export function ThinkingNetwork() {
             className="relative h-[19rem] overflow-hidden rounded-[1.75rem] sm:h-[25rem] lg:h-[32rem]"
           >
             <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_48%,color-mix(in_srgb,var(--color-cobalt)_11%,transparent),transparent_66%)]" />
+            {!sceneReady && webglAvailable && (
+              <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 grid place-items-center">
+                <div className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-background/90 px-4 py-2 text-xs font-medium text-muted-foreground shadow-sm backdrop-blur-sm">
+                  <span className="h-1.5 w-1.5 rounded-full bg-coral" />
+                  Preparing concept network…
+                </div>
+              </div>
+            )}
             <span className={`pointer-events-none absolute left-5 top-5 font-mono text-xs uppercase tracking-[0.16em] text-muted-foreground transition-opacity ${hovered ? "opacity-100" : "opacity-0"}`}>
               {hovered ? hovered.title : ""}
             </span>

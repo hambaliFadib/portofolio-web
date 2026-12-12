@@ -612,12 +612,16 @@ try {
   await alignSection(pendingSelectionPage);
   const pendingCanvas = pendingSelectionPage.locator("#thinking canvas");
   const pendingRiskButton = pendingSelectionPage.getByRole("navigation", { name: "Explore thinking concepts" }).getByRole("button", { name: /Risk Analysis/ });
+  const pendingLoadingIndicator = pendingSelectionPage.getByText("Preparing concept network…", { exact: true });
   await pendingRiskButton.waitFor({ state: "visible" });
   await modelRequest;
   assert.equal(await pendingSelectionPage.evaluate(() => document.querySelector("#thinking canvas")?.parentElement?.dataset.thinkingReady === "true"), false, "test must select the concept before the model is ready");
+  assert.equal(await pendingLoadingIndicator.isVisible(), true, "visible loading cue should show while the model is still loading");
   await pendingRiskButton.click();
   assert.equal(await pendingRiskButton.getAttribute("aria-pressed"), "true", "selection during model loading failed");
   await pendingSelectionPage.waitForFunction(() => document.querySelector("#thinking canvas")?.parentElement?.dataset.thinkingReady === "true");
+  assert.equal(await pendingLoadingIndicator.isVisible(), false, "visible loading cue should disappear after the scene is ready");
+  results.push("visible scene-loading cue appears while the model loads and disappears when ready PASS");
   const readPendingGeometry = () => pendingSelectionPage.evaluate(() => {
     const canvas = document.querySelector("#thinking canvas");
     const canvasRect = canvas?.getBoundingClientRect();
