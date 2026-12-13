@@ -11,6 +11,7 @@ next.user-config.*
 # Common ignores
 node_modules/
 .next/
+/graphify-out/
 .DS_Store
 *.log
 *.err

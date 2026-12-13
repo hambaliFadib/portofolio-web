@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ArrowRight, Check, CircleAlert, Play, RotateCcw } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useReducedMotionPreference } from "@/components/motion/use-reduced-motion";
@@ -106,6 +106,7 @@ function SignalScene({ reduceMotion }: { reduceMotion: boolean }) {
 function ConnectionScene({ reduceMotion }: { reduceMotion: boolean }) {
   const [selectedHandoff, setSelectedHandoff] = useState(0);
   const activeHandoff = handoffs[selectedHandoff];
+  const pathProgress = selectedHandoff / (handoffs.length - 1);
 
   return (
     <motion.div
@@ -126,7 +127,14 @@ function ConnectionScene({ reduceMotion }: { reduceMotion: boolean }) {
       </div>
 
       <ol aria-label="Profile update handoff" className="relative mt-10 grid gap-2 sm:grid-cols-4 sm:gap-4">
-        <span aria-hidden="true" className="absolute bottom-5 left-[13px] top-5 w-px bg-white/20 sm:bottom-auto sm:left-[8%] sm:right-[8%] sm:top-[13px] sm:h-px sm:w-auto" />
+        <span aria-hidden="true" data-connection-track className="absolute bottom-[22px] left-[13.5px] right-auto top-[22px] w-px bg-white/20 sm:bottom-auto sm:left-[14px] sm:right-[calc(25%-26px)] sm:top-[14px] sm:h-px sm:w-auto">
+          <span
+            aria-hidden="true"
+            data-connection-progress
+            className="absolute left-0 top-0 h-[var(--path-progress)] w-full bg-[var(--identity-paper-dark-ink)] shadow-[0_0_12px_var(--identity-paper-dark-ink)] transition-[height,width] duration-500 ease-out motion-reduce:transition-none sm:h-full sm:w-[var(--path-progress)]"
+            style={{ "--path-progress": `${pathProgress * 100}%` } as CSSProperties}
+          />
+        </span>
         {handoffs.map((handoff, index) => {
           const selected = selectedHandoff === index;
           return (
@@ -161,6 +169,7 @@ function EvidenceScene({ reduceMotion }: { reduceMotion: boolean }) {
   const [step, setStep] = useState(-1);
   const running = step >= 0 && step < replaySteps.length - 1;
   const complete = step === replaySteps.length - 1;
+  const pathProgress = step < 0 ? 0 : step / (replaySteps.length - 1);
 
   useEffect(() => {
     if (!running) return;
@@ -212,7 +221,14 @@ function EvidenceScene({ reduceMotion }: { reduceMotion: boolean }) {
       </div>
 
       <ol aria-label="Evidence replay steps" className="relative mt-10 grid gap-3 sm:grid-cols-4 sm:gap-4">
-        <span aria-hidden="true" className="absolute bottom-8 left-[4px] top-3 w-px bg-white/20 sm:bottom-auto sm:left-[12.5%] sm:right-[12.5%] sm:top-[4px] sm:h-px sm:w-auto" />
+        <span aria-hidden="true" data-evidence-track className="absolute bottom-[32.5px] left-[4.5px] right-auto top-[11.5px] w-px bg-white/20 sm:bottom-auto sm:left-[4.5px] sm:right-[calc(25%-16.5px)] sm:top-[4.5px] sm:h-px sm:w-auto">
+          <span
+            aria-hidden="true"
+            data-evidence-progress
+            className="absolute left-0 top-0 h-[var(--path-progress)] w-full bg-[var(--identity-paper-dark-ink)] shadow-[0_0_12px_var(--identity-paper-dark-ink)] transition-[height,width] duration-400 ease-out motion-reduce:transition-none sm:h-full sm:w-[var(--path-progress)]"
+            style={{ "--path-progress": `${pathProgress * 100}%` } as CSSProperties}
+          />
+        </span>
         {replaySteps.map((label, index) => {
           const reached = step >= index;
           const isCurrent = running && step === index;
@@ -229,7 +245,7 @@ function EvidenceScene({ reduceMotion }: { reduceMotion: boolean }) {
 
       <p role="status" aria-live="polite" className="mt-8 min-h-7 border-l-2 border-[var(--identity-paper-dark-ink)] pl-4 text-base leading-7 text-white/75">
         {complete ? (
-          <span className="inline-flex items-start gap-2"><CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-[var(--identity-paper-dark-ink)]" /> Evidence confirms a mismatch in this example: the previous name returned after reload.</span>
+          <span className="inline-flex items-start gap-2"><CircleAlert aria-hidden="true" className="mt-1.5 size-4 shrink-0 text-[var(--identity-paper-dark-ink)]" /> Evidence confirms a mismatch in this example: the previous name returned after reload.</span>
         ) : running ? "The profile is being reloaded and compared in this local simulation." : "No result is assumed. Run the replay to see the observed state."}
       </p>
     </motion.div>
@@ -338,7 +354,7 @@ export function QaJourney() {
 
       <div className="grid gap-6 lg:grid-cols-[180px_minmax(0,1fr)] lg:gap-10">
         <nav aria-label="QA investigation chapters" className="min-w-0 lg:pt-2">
-          <ol className="grid grid-cols-2 gap-x-2 gap-y-1 min-[360px]:grid-cols-4 lg:grid-cols-1 lg:gap-2">
+          <ol className="grid grid-cols-2 gap-x-2 gap-y-2 min-[360px]:grid-cols-4 lg:grid-cols-1 lg:gap-2">
             {chapters.map((chapter, index) => {
               const selected = chapter.id === activeChapter;
               const reached = index <= chapterIndex;
@@ -348,7 +364,7 @@ export function QaJourney() {
                     type="button"
                     aria-current={selected ? "step" : undefined}
                     onClick={() => setActiveChapter(chapter.id)}
-                    className={`group relative flex min-h-[58px] w-full min-w-0 cursor-pointer flex-col items-start justify-center gap-1 rounded-sm px-2 text-left transition-colors duration-200 hover:bg-foreground/5 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background min-[360px]:min-h-[64px] lg:min-h-[58px] lg:flex-row lg:items-center lg:gap-4 lg:px-3 ${selected ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                    className={`group relative flex min-h-[58px] w-full min-w-0 cursor-pointer flex-col items-start justify-center gap-1 rounded-sm px-2 text-left transition-colors duration-200 hover:bg-foreground/5 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background min-[360px]:min-h-[64px] lg:min-h-[58px] lg:flex-row lg:items-center lg:gap-4 lg:px-3 ${selected ? "bg-foreground/5 text-foreground" : "text-muted-foreground hover:text-foreground"}`}
                   >
                     <span aria-hidden="true" className={`absolute bottom-1 left-2 right-2 h-px rounded-full bg-coral transition-opacity duration-200 motion-reduce:transition-none lg:bottom-2 lg:left-0 lg:right-auto lg:top-2 lg:h-auto lg:w-0.5 ${selected ? "opacity-100" : "opacity-0 group-hover:opacity-50"}`} />
                     <span className={`font-mono text-[10px] tracking-[0.12em] ${reached ? "text-coral" : "text-muted-foreground"}`}>0{index + 1}</span>
